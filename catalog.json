@@ -218,6 +218,163 @@
       "VisibilityBoundary": "Existing native alerts only; no reconstruction of coding-agent sessions, memory or command execution. Unmapped alerts retained. Lab consequences are not observed campaign evidence.",
       "NativeOverlap": "Enrich reviewed native GitHub Copilot CLI device-code phishing email/Teams alerts; availability is tenant-dependent. No duplicate device-code detector.",
       "RelatedProject": "MDO-Anomalies owns email/phishing/user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "app-alert-context",
+      "File": "15-app-alert-context.kql",
+      "Title": "Watched application native alert evidence",
+      "Tables": [
+        "AlertInfo",
+        "AlertEvidence"
+      ],
+      "EnableFlag": "EnableApplicationIdentityHunting",
+      "RequiredLists": [
+        "WatchedAppIds"
+      ],
+      "TelemetryKind": "NativeAlertEvidence",
+      "VisibilityBoundary": "Client OAuth ID or explicit tenant-local service-principal mapping only; unresolved unlinked evidence is not silently assigned. Evidence roles are preserved; an alert is not proof of compromise.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "app-behavior-context",
+      "File": "16-app-behavior-context.kql",
+      "Title": "Watched application behavior evidence",
+      "Tables": [
+        "BehaviorInfo",
+        "BehaviorEntities"
+      ],
+      "EnableFlag": "EnableAppBehaviorHunting",
+      "RequiredLists": [
+        "WatchedAppIds"
+      ],
+      "TelemetryKind": "NativeBehaviorEvidence",
+      "VisibilityBoundary": "Behaviors are not alerts. Availability depends on policies and ingestion, including behavior-producing policies that may default off. Numeric ApplicationId is not an Entra client ID.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "directory-audit-discovery",
+      "File": "17-directory-audit-discovery.kql",
+      "Title": "Validate connected Entra directory audit mappings",
+      "Tables": [
+        "CloudAppEvents"
+      ],
+      "EnableFlag": "EnableDirectoryAuditHunting",
+      "RequiredLists": [
+        "DirectoryAuditActionTypes"
+      ],
+      "TelemetryKind": "DirectoryAuditDiscovery",
+      "VisibilityBoundary": "Exact reviewed ActionType values only. Counts raw TargetResources, InitiatedBy and Result population; absent or differently cased fields require mapping review.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "app-directory-changes",
+      "File": "18-app-directory-changes.kql",
+      "Title": "Watched application directory changes and actor identity",
+      "Tables": [
+        "CloudAppEvents"
+      ],
+      "EnableFlag": "EnableDirectoryAuditHunting",
+      "RequiredLists": [
+        "WatchedAppIds",
+        "AppIdentityMappings",
+        "DirectoryAuditActionTypes"
+      ],
+      "TelemetryKind": "MappedDirectoryAudit",
+      "VisibilityBoundary": "Only mapped target objects in reviewed Entra raw audit format. Initiating user, initiating service principal and target are distinct. Raw credential/property values are not exported. No directory audit completeness guarantee.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "app-auth-after-containment",
+      "File": "19-app-auth-after-containment.kql",
+      "Title": "Successful application authentication after containment cutoff",
+      "Tables": [
+        "EntraIdSpnSignInEvents"
+      ],
+      "EnableFlag": "EnableContainmentHunting",
+      "RequiredLists": [
+        "ContainmentPolicies"
+      ],
+      "TelemetryKind": "ApplicationAuthentication",
+      "VisibilityBoundary": "Bounded operator policy with event-time cutoff; successful non-managed-identity authentication is not successful data access or proof of attacker persistence. No approved-app exclusion.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "app-graph-after-containment",
+      "File": "20-app-graph-after-containment.kql",
+      "Title": "Graph requests after containment cutoff",
+      "Tables": [
+        "GraphAPIAuditEvents"
+      ],
+      "EnableFlag": "EnableContainmentHunting",
+      "RequiredLists": [
+        "ContainmentPolicies"
+      ],
+      "TelemetryKind": "GraphRequestAudit",
+      "VisibilityBoundary": "Bounded event-time policy. Includes successes and failures; HTTP success is not proof of exfiltration. Graph may be delegated. Request URI, scopes and tokens are omitted.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "app-directory-after-containment",
+      "File": "21-app-directory-after-containment.kql",
+      "Title": "Reviewed successful directory change after containment",
+      "Tables": [
+        "CloudAppEvents"
+      ],
+      "EnableFlag": "EnableContainmentHunting",
+      "RequiredLists": [
+        "ContainmentPolicies",
+        "WatchedAppIds",
+        "AppIdentityMappings",
+        "DirectoryAuditActionTypes",
+        "DirectoryAuditSuccessValues"
+      ],
+      "TelemetryKind": "MappedDirectoryAudit",
+      "VisibilityBoundary": "Reuses mapped directory events. Only explicit target objects, operations, reviewed success values and bounded policy intervals. Legitimate changes can match. Additional persistence identities must be explicitly mapped and monitored.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry.",
+      "AdditionalEnableFlags": [
+        "EnableDirectoryAuditHunting"
+      ]
+    },
+    {
+      "Id": "azure-protected-operations",
+      "File": "22-azure-protected-operations.kql",
+      "Title": "Reviewed Azure operations on protected resource IDs",
+      "Tables": [
+        "CloudAuditEvents"
+      ],
+      "EnableFlag": "EnableAzureHunting",
+      "RequiredLists": [
+        "ProtectedAzureResourceIds",
+        "AzureOperationNames"
+      ],
+      "TelemetryKind": "CloudControlPlane",
+      "VisibilityBoundary": "Exact resource and operation values; no wildcard child-resource inheritance, application attribution, operation-success or secret-exfiltration claim. CloudAuditEvents is optional; not a universal Key Vault data-plane source.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
+    },
+    {
+      "Id": "vendor-app-context",
+      "File": "23-vendor-app-context.kql",
+      "Title": "Manual vendor trust and supported OAuth inventory",
+      "Tables": [
+        "OAuthAppInfo"
+      ],
+      "EnableFlag": "EnableApplicationIdentityHunting",
+      "RequiredLists": [
+        "WatchedAppIds",
+        "AppIdentityMappings"
+      ],
+      "TelemetryKind": "ManualContextAndInventory",
+      "VisibilityBoundary": "Manual vendor/owner/criticality and tenant-local IDs; not trust verification or a permissions assessment. Left join retains manual context when no supported snapshot exists; a missing table still fails explicitly.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "RelatedProject": "MDO-Anomalies owns email/phishing and user-consent/mailbox chains; mdi-freshness owns AD/Tier-0 sequences; sentinelheartsnutanix owns Prism telemetry."
     }
   ],
   "Rules": [
@@ -270,6 +427,77 @@
       "NativeOverlap": "Native device-code, Graph, inbox-rule and suspicious app access detections already exist. Use only for reviewed resource/app combinations not adequately covered by native policies.",
       "RecommendedActions": "Confirm the operation outcome in source audit data, app identity, permission grant, protected resource classification and business approval. Review native alerts and other resources accessed before considering containment.",
       "HostMapping": false
+    },
+    {
+      "Id": "cav-app-auth-after-containment-v1",
+      "QueryId": "app-auth-after-containment",
+      "Title": "Cloud App Visibility: application authentication after containment",
+      "Description": "A non-managed application identity authenticated successfully after an operator-recorded containment cutoff and before its monitoring end. Policy evidence only: does not prove access, compromise, token survival or ARTEX attribution.",
+      "Severity": "medium",
+      "ReviewFlag": "ContainmentMonitoringReviewed",
+      "AdditionalReviewFlags": [],
+      "EnableFlags": [
+        "EnableContainmentHunting"
+      ],
+      "RequiredLists": [
+        "ContainmentPolicies"
+      ],
+      "RequiredColumns": [
+        "Timestamp",
+        "ReportId",
+        "OAuthAppId",
+        "ServicePrincipalId",
+        "ContainedAt",
+        "MonitorUntil",
+        "ResourceId"
+      ],
+      "SourceIds": [
+        "ms-2026-10-21-artex",
+        "ms-2026-11-25-artex"
+      ],
+      "NativeOverlap": "Native compromised-app, credential-change/Graph and privileged-assignment detections already cover generic behaviors. Use only for reviewed, temporary tenant containment policies not adequately covered by native controls.",
+      "RecommendedActions": "Verify source event outcome, tenant-local identity mapping, actual containment action and time, and approved administration. Review native alerts and newly created persistence identities. OAuth application is related evidence, not a human impacted-user mapping. Do not automatically contain or attribute this to ARTEX.",
+      "HostMapping": false,
+      "EntityKind": "OAuthApplication"
+    },
+    {
+      "Id": "cav-app-change-after-containment-v1",
+      "QueryId": "app-directory-after-containment",
+      "Title": "Cloud App Visibility: directory change after application containment",
+      "Description": "A mapped watched application object has a reviewed successful directory change inside an explicit post-containment monitoring interval. The target application is not the initiating user. Legitimate administration can match; this is not an ARTEX signature.",
+      "Severity": "medium",
+      "ReviewFlag": "ContainmentMonitoringReviewed",
+      "AdditionalReviewFlags": [
+        "DirectoryAuditMappingsVerified"
+      ],
+      "EnableFlags": [
+        "EnableContainmentHunting",
+        "EnableDirectoryAuditHunting"
+      ],
+      "RequiredLists": [
+        "ContainmentPolicies",
+        "WatchedAppIds",
+        "AppIdentityMappings",
+        "DirectoryAuditActionTypes",
+        "DirectoryAuditSuccessValues"
+      ],
+      "RequiredColumns": [
+        "Timestamp",
+        "ReportId",
+        "OAuthAppId",
+        "TargetObjectId",
+        "ActionType",
+        "ContainedAt",
+        "MonitorUntil"
+      ],
+      "SourceIds": [
+        "ms-2026-10-21-artex",
+        "ms-2026-11-25-artex"
+      ],
+      "NativeOverlap": "Native compromised-app, credential-change/Graph and privileged-assignment detections already cover generic behaviors. Use only for reviewed, temporary tenant containment policies not adequately covered by native controls.",
+      "RecommendedActions": "Verify source event outcome, tenant-local identity mapping, actual containment action and time, and approved administration. Review native alerts and newly created persistence identities. OAuth application is related evidence, not a human impacted-user mapping. Do not automatically contain or attribute this to ARTEX.",
+      "HostMapping": false,
+      "EntityKind": "OAuthApplication"
     }
   ]
 }

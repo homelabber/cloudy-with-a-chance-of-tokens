@@ -1,0 +1,6 @@
+// Validate the connected Entra audit shape before enabling mapped directory views.
+let ReviewedActions = dynamic(__DirectoryAuditActionTypes__);
+CloudAppEvents
+| where Timestamp > ago(__LOOKBACK__) and ActionType in~ (ReviewedActions)
+| summarize Events=count(), LastSeen=max(Timestamp), WithTargets=countif(array_length(RawEventData.TargetResources) > 0), WithUserActor=countif(isnotempty(tostring(RawEventData.InitiatedBy.user.id))), WithAppActor=countif(isnotempty(tostring(RawEventData.InitiatedBy.app.servicePrincipalId))) by Application, ActionType, AuditSource, DirectoryOutcome=tostring(RawEventData.Result)
+| order by Events desc

@@ -1,9 +1,9 @@
 {
   "SchemaVersion": 1,
-  "ResearchAsOf": "2026-11-17",
+  "ResearchAsOf": "2026-12-10",
   "PublicationWindow": {
     "From": "2026-03-05",
-    "Through": "2026-11-17"
+    "Through": "2026-12-09"
   },
   "Purpose": "Primary-source observations supporting investigation and enrichment. These are not claims of missing Microsoft detections or proof of tenant telemetry availability.",
   "Reports": [
@@ -137,6 +137,69 @@
         "github-operations",
         "github-alert-context"
       ]
+    },
+    {
+      "Id": "ms-2026-10-21-artex",
+      "Published": "2026-10-21",
+      "Modified": "2026-11-30",
+      "EvidenceType": "ObservedCampaign",
+      "BaselineClassification": "MissedBaseline; substantive modification delta unverified",
+      "Title": "AI-driven, large-scale nation-state campaign using ARTEX enables supply chain compromise",
+      "Url": "https://www.microsoft.com/en-us/security/blog/2026/10/21/storm-0940-uses-artex-agentic-ai-connectwise-supply-chain-compromise/",
+      "Attribution": "Storm-0940 is attributed to the ConnectWise application-trust campaign; do not transfer attribution to unrelated exposed-secret reporting.",
+      "Observed": "Compromised application trust enabled attempted authentication across more than 2250 tenants, with Graph reconnaissance and application credential/directory modifications in some environments. Application presence or successful authentication alone does not establish access or exfiltration.",
+      "Visibility": "Separate application authentication, Graph request, directory audit and workload-access evidence. Tenant-local object IDs require explicit mapping; new persistence identities may outlive containment of the original application.",
+      "NativeOverlap": "Enrich native compromised-application, credential-change/Graph, suspicious app-role and workload-identity signals. No ARTEX attribution or generic native-rule duplication.",
+      "Enhancement": "Application-native evidence, mapped directory target/initiator review, vendor context and bounded post-containment policy candidates. No generic ARTEX signature.",
+      "QueryIds": [
+        "app-alert-context",
+        "app-behavior-context",
+        "app-directory-changes",
+        "app-auth-after-containment",
+        "app-graph-after-containment",
+        "app-directory-after-containment",
+        "vendor-app-context"
+      ]
+    },
+    {
+      "Id": "ms-2026-11-25-artex",
+      "Published": "2026-11-25",
+      "Modified": "2026-11-30",
+      "EvidenceType": "ObservedActivityAndCapabilityInventory",
+      "BaselineClassification": "NewPublication; substantive modification delta unverified",
+      "Title": "What defenders need to know about ARTEX",
+      "Url": "https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/",
+      "Attribution": "Microsoft names Storm-0940, Storm-3358, Onyx Sleet, Pearl Sleet, Crystal Typhoon and Salt Typhoon as ARTEX users; not every capability is assigned to every actor or one campaign.",
+      "Observed": "Report inventories observed workflows and capabilities spanning reconnaissance, stolen credentials, cloud permissions, credential persistence, privilege assignments and secret-store access. During Storm-0940 activity applications received credentials and an application assigned itself Global Administrator.",
+      "Visibility": "CloudAppEvents is not universal directory/control-plane telemetry. Native behaviors require separate BehaviorInfo/BehaviorEntities availability and policy review. CloudAuditEvents does not imply all secret-store data-plane logs are collected.",
+      "NativeOverlap": "Native compromised OAuth app, multiple service-principal sign-ins, application Global Administrator self-assignment, app governance credential/Graph and SharePoint sequences, and workload-identity risk signals. Some Cloud Apps signals are behaviors, not alerts.",
+      "Enhancement": "Native coverage review and independent behavior probes, directory mapping discovery, resource-scoped cloud operations and temporary post-containment policies. No actor attribution from IP, user agent or speed.",
+      "QueryIds": [
+        "app-alert-context",
+        "app-behavior-context",
+        "directory-audit-discovery",
+        "app-directory-changes",
+        "app-auth-after-containment",
+        "app-graph-after-containment",
+        "app-directory-after-containment",
+        "azure-protected-operations",
+        "vendor-app-context"
+      ]
+    },
+    {
+      "Id": "ms-2026-11-29-perception",
+      "Published": "2026-11-29",
+      "Modified": "2026-12-09",
+      "EvidenceType": "InternalSimulation",
+      "BaselineClassification": "NewPublication; not observed victim activity",
+      "Title": "Defending against ARTEX with Microsoft Perception",
+      "Url": "https://www.microsoft.com/en-us/security/blog/2026/11/29/defending-against-artex-with-microsoft-perception/",
+      "Attribution": "Microsoft internal simulation; no new victim campaign or attribution is established by its exposure/detection exercise.",
+      "Observed": "Microsoft demonstrates agent-assisted exposure analysis, detection authoring and prioritization in an internal simulation environment. Findings do not represent a production deployment.",
+      "Visibility": "A simulated exposure or proposed detection is not evidence that tenant telemetry exists or a native protection gap was demonstrated.",
+      "NativeOverlap": "Validate existing product coverage, ingestion and policy state independently; simulated detection authoring is not production detection validation.",
+      "Enhancement": "Evidence-classification and overlap-review discipline only. This record supplies no new detection signature or claim of in-the-wild outcomes.",
+      "QueryIds": []
     }
   ],
   "TechnicalReferences": [
@@ -152,12 +215,43 @@
     "https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules",
     "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-entraidspnsigninevents-table",
     "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-graphapiauditevents-table",
-    "https://learn.microsoft.com/en-us/defender-cloud-apps/protect-github"
+    "https://learn.microsoft.com/en-us/defender-cloud-apps/protect-github",
+    "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-behaviorinfo-table",
+    "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-behaviorentities-table",
+    "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-cloudauditevents-table",
+    "https://learn.microsoft.com/en-us/graph/api/resources/security-entitymappingconfiguration?view=graph-rest-1.0",
+    "https://learn.microsoft.com/en-us/graph/api/resources/security-oauthapplicationentitymapping?view=graph-rest-1.0"
   ],
   "CoverageOwnership": {
-    "ThisProject": "Connected SaaS/application identity context and read-only investigation; existing two optional detections unchanged.",
+    "ThisProject": "Connected SaaS/application identity context and read-only investigation; two original detections unchanged, plus two disabled, bounded post-containment policy candidates.",
     "homelabber/MDO-Anomalies": "Email/phishing, risky user sign-in, consent and mailbox sequences.",
     "homelabber/mdi-freshness": "Endpoint/AD/Tier-0 attack sequences.",
     "homelabber/sentinelheartsnutanix": "Nutanix Prism audit and infrastructure telemetry."
-  }
+  },
+  "NativeCoverageReview": [
+    {
+      "Product": "Defender XDR",
+      "Signal": "Potentially compromised OAuth application identified through attack activity analysis; Multiple Service Principal Sign-ins from Single IP; Application self-assigned Global Administrator role",
+      "Review": "Review existing alerts and tenant coverage before any custom detection. Presence in reporting is not proof of a tenant alert.",
+      "SourceId": "ms-2026-11-25-artex"
+    },
+    {
+      "Product": "Defender for Cloud Apps / app governance",
+      "Signal": "Suspicious app-role assignments and OAuth registration; anomalous Graph calls after credential/certificate changes; dormant/unused app activity",
+      "Review": "Do not recreate generic sequences. Some signals may be behaviors; assess behavior-producing policy configuration separately.",
+      "SourceId": "ms-2026-11-25-artex"
+    },
+    {
+      "Product": "Entra workload identity protection",
+      "Signal": "Leaked credentials, suspicious sign-ins and anomalous service-principal activity",
+      "Review": "Requires appropriate licensing and ingestion. Authentication does not establish resource/data access.",
+      "SourceId": "ms-2026-11-25-artex"
+    },
+    {
+      "Product": "Defender for Cloud / Key Vault / Storage",
+      "Signal": "Suspicious secret access and unusual storage/control-plane operations",
+      "Review": "Optional source-specific review. Do not infer Key Vault data-plane visibility from CloudAuditEvents availability.",
+      "SourceId": "ms-2026-11-25-artex"
+    }
+  ]
 }

@@ -68,14 +68,16 @@ function Read-CavContext {
     param([string]$ConfigPath)
     $config=ConvertFrom-CavJson (Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction Stop)
     $example=ConvertFrom-CavJson (Get-Content -LiteralPath (Join-Path $script:PackageRoot 'config.example.json') -Raw)
-    $optional=@('EnableApplicationIdentityHunting','EnableGitHubHunting','GitHubApplicationNames','NativeGitHubAlertTitles')
+    $optional=@('EnableApplicationIdentityHunting','EnableGitHubHunting','GitHubApplicationNames','NativeGitHubAlertTitles',
+        'EnableAppBehaviorHunting','EnableDirectoryAuditHunting','EnableContainmentHunting','EnableAzureHunting',
+        'AppIdentityMappings','DirectoryAuditActionTypes','DirectoryAuditSuccessValues','ContainmentPolicies','ProtectedAzureResourceIds','AzureOperationNames')
     foreach ($property in $example.PSObject.Properties.Name) {
         if ($config.PSObject.Properties.Name -notcontains $property) {
             if ($optional -contains $property) { $config | Add-Member -NotePropertyName $property -NotePropertyValue $example.$property }
             else { throw "Missing configuration property: $property" }
         }
     }
-    foreach ($name in @('EnableApplicationIdentityHunting','EnableGitHubHunting')) {
+    foreach ($name in @('EnableApplicationIdentityHunting','EnableGitHubHunting','EnableAppBehaviorHunting','EnableDirectoryAuditHunting','EnableContainmentHunting','EnableAzureHunting')) {
         if ($config.$name -isnot [bool]) { throw "$name must be a JSON boolean." }
     }
     foreach ($property in $config.PSObject.Properties.Name) {
@@ -87,11 +89,12 @@ function Read-CavContext {
         if ($value -isnot [int] -or $value -lt $range[1] -or $value -gt $range[2]) { throw "Invalid integer setting: $($range[0])" }
     }
     $guidFields=@('ProtectedAccountObjectIds','WatchedAppIds','ApprovedAppIds')
-    $lists=@('NativeTeamsAlertTitles','RemoteToolFileNames','ApprovedSequenceDeviceIds','ProtectedAccountObjectIds','ProtectedResourceIds','WatchedAppIds','ApprovedAppIds','MonitoredActionTypes','RemediationRecords','GitHubApplicationNames','NativeGitHubAlertTitles')
+    $lists=@('NativeTeamsAlertTitles','RemoteToolFileNames','ApprovedSequenceDeviceIds','ProtectedAccountObjectIds','ProtectedResourceIds','WatchedAppIds','ApprovedAppIds','MonitoredActionTypes','RemediationRecords','GitHubApplicationNames','NativeGitHubAlertTitles',
+        'AppIdentityMappings','DirectoryAuditActionTypes','DirectoryAuditSuccessValues','ContainmentPolicies','ProtectedAzureResourceIds','AzureOperationNames')
     foreach ($name in $lists) {
         if ($config.$name -isnot [array]) { throw "$name must be a JSON array." }
         if ($config.$name.Count -gt 500) { throw "$name exceeds the 500-entry limit." }
-        if ($name -eq 'RemediationRecords') { continue }
+        if ($name -in @('RemediationRecords','AppIdentityMappings','ContainmentPolicies')) { continue }
         foreach ($value in $config.$name) {
             if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value) -or $value.Length -gt 2048 -or $value -match '[\x00-\x1f]') { throw "Invalid entry in $name" }
             if ($guidFields -contains $name -and $value -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw "$name requires canonical GUIDs." }
@@ -102,6 +105,10 @@ function Read-CavContext {
     foreach ($name in @('NativeCoverageReviewed','TeamsAlertMappingsVerified','ProtectedAccessMappingsVerified')) {
         if ($config.Reviews.PSObject.Properties.Name -notcontains $name -or $config.Reviews.$name -isnot [bool]) { throw "Reviews.$name must be a JSON boolean." }
     }
+    foreach ($name in @('ContainmentMonitoringReviewed','DirectoryAuditMappingsVerified')) {
+        if ($config.Reviews.PSObject.Properties.Name -notcontains $name) { $config.Reviews | Add-Member -NotePropertyName $name -NotePropertyValue $false }
+        if ($config.Reviews.$name -isnot [bool]) { throw "Reviews.$name must be a JSON boolean." }
+    }
     foreach ($app in $config.WatchedAppIds) {
         if ($config.ApprovedAppIds -contains $app) { throw 'An app cannot be both watched and approved.' }
     }
@@ -111,9 +118,58 @@ function Read-CavContext {
         [DateTimeOffset]$date=[DateTimeOffset]::MinValue
         if ($record.RemediatedAt -isnot [string] -or $record.RemediatedAt -notmatch '^\d{4}-\d{2}-\d{2}T.*Z$' -or -not [DateTimeOffset]::TryParse($record.RemediatedAt,[ref]$date) -or $date -gt [DateTimeOffset]::UtcNow) { throw 'RemediatedAt must be a past ISO-8601 UTC timestamp ending in Z.' }
     }
+    $objectIds=@{}; $mappedApps=@{}
+    foreach ($mapping in $config.AppIdentityMappings) {
+        $fields=@('ApplicationId','ServicePrincipalId','ApplicationObjectId','Vendor','BusinessOwner','Criticality')
+        Assert-CavRecord $mapping $fields 'AppIdentityMappings'
+        foreach ($name in @('ApplicationId','ServicePrincipalId','ApplicationObjectId')) {
+            $value=$mapping.$name
+            if ($name -eq 'ApplicationObjectId' -and $value -ceq '') { continue }
+            if ($value -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw "AppIdentityMappings.$name requires a canonical GUID." }
+        }
+        if ($mappedApps.ContainsKey($mapping.ApplicationId)) { throw 'Duplicate application mapping; one tenant-local mapping per application is supported.' }
+        $mappedApps[$mapping.ApplicationId]=$true
+        foreach ($value in @($mapping.ServicePrincipalId,$mapping.ApplicationObjectId)) {
+            if (-not $value) { continue }
+            if ($value -ieq $mapping.ApplicationId -or $objectIds.ContainsKey($value)) { throw 'Ambiguous directory object mapping or client ID used as an object ID.' }
+            $objectIds[$value]=$true
+        }
+        if ($mapping.Criticality -notin @('Low','Medium','High','Critical','Unknown')) { throw 'Invalid application criticality.' }
+    }
+    foreach ($clientId in $mappedApps.Keys) {
+        if ($objectIds.ContainsKey($clientId)) { throw 'Application client IDs and directory object IDs must be distinct.' }
+    }
+    $policyApps=@{}
+    foreach ($policy in $config.ContainmentPolicies) {
+        Assert-CavRecord $policy @('ApplicationId','ContainedAt','MonitorUntil') 'ContainmentPolicies'
+        if ($policy.ApplicationId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw 'Invalid containment application GUID.' }
+        if ($policyApps.ContainsKey($policy.ApplicationId)) { throw 'Duplicate containment policy application.' }
+        $policyApps[$policy.ApplicationId]=$true
+        $start=ConvertTo-CavUtcDate $policy.ContainedAt 'ContainedAt'
+        $end=ConvertTo-CavUtcDate $policy.MonitorUntil 'MonitorUntil'
+        if ($start -gt [DateTimeOffset]::UtcNow -or $end -le $start -or ($end-$start).TotalDays -gt 30) { throw 'Containment policy requires a past cutoff and a later end within 30 days.' }
+    }
     $catalog=Get-Content -LiteralPath (Join-Path $script:PackageRoot 'catalog.json') -Raw | ConvertFrom-Json
     $evidence=ConvertFrom-CavJson (Get-Content -LiteralPath (Join-Path $script:PackageRoot 'evidence.json') -Raw -ErrorAction Stop)
     return [pscustomobject]@{ Config=$config; Catalog=$catalog; Evidence=$evidence }
+}
+
+function Assert-CavRecord {
+    param($Record, [string[]]$Fields, [string]$Name)
+    if ($Record -isnot [pscustomobject]) { throw "$Name entries must be JSON objects." }
+    foreach ($property in $Record.PSObject.Properties.Name) {
+        if ($Fields -notcontains $property) { throw "Unknown field in ${Name}: $property" }
+    }
+    foreach ($field in $Fields) {
+        if ($Record.PSObject.Properties.Name -notcontains $field -or $Record.$field -isnot [string] -or $Record.$field.Length -gt 2048 -or $Record.$field -match '[\x00-\x1f]') { throw "Invalid ${Name}.$field" }
+    }
+}
+
+function ConvertTo-CavUtcDate {
+    param([string]$Text, [string]$Name)
+    [DateTimeOffset]$date=[DateTimeOffset]::MinValue
+    if ($Text -notmatch '^\d{4}-\d{2}-\d{2}T.*Z$' -or -not [DateTimeOffset]::TryParse($Text,[ref]$date)) { throw "$Name requires an ISO-8601 UTC timestamp ending in Z." }
+    return $date
 }
 
 function Get-CavQuery {
@@ -124,12 +180,16 @@ function Get-CavQuery {
     if ($file -notmatch '^[0-9]{2}-[a-z-]+\.kql$') { throw 'Invalid catalog query filename.' }
     $query=Get-Content -LiteralPath (Join-Path (Join-Path $script:PackageRoot 'queries') $file) -Raw -ErrorAction Stop
     $tokens=@{}
-    foreach ($name in @('NativeTeamsAlertTitles','RemoteToolFileNames','ApprovedSequenceDeviceIds','ProtectedAccountObjectIds','ProtectedResourceIds','WatchedAppIds','ApprovedAppIds','MonitoredActionTypes','RemediationRecords','GitHubApplicationNames','NativeGitHubAlertTitles')) {
+    foreach ($name in @('NativeTeamsAlertTitles','RemoteToolFileNames','ApprovedSequenceDeviceIds','ProtectedAccountObjectIds','ProtectedResourceIds','WatchedAppIds','ApprovedAppIds','MonitoredActionTypes','RemediationRecords','GitHubApplicationNames','NativeGitHubAlertTitles',
+        'AppIdentityMappings','DirectoryAuditActionTypes','DirectoryAuditSuccessValues','ContainmentPolicies','ProtectedAzureResourceIds','AzureOperationNames')) {
         $tokens[$name]=ConvertTo-Json -InputObject @($Context.Config.$name) -Depth 12 -Compress
     }
     $tokens['LOOKBACK']=if ($ForDetection) { '1h' } else { "$($Context.Config.LookbackDays)d" }
     $tokens['CONTEXT_LOOKBACK']=if ($ForDetection) { '2d' } else { "$($Context.Config.LookbackDays+1)d" }
     $tokens['SEQUENCE_WINDOW']="$($Context.Config.SequenceWindowMinutes)m"
+    if ($QueryId -ceq 'app-directory-after-containment') {
+        $tokens['DIRECTORY_QUERY']=Get-CavQuery $Context 'app-directory-changes' -ForDetection:$ForDetection
+    }
     $evaluator=[Text.RegularExpressions.MatchEvaluator]{ param($match)
         $key=$match.Groups[1].Value
         if (-not $tokens.ContainsKey($key)) { throw "Unknown KQL token: $key" }
@@ -153,6 +213,22 @@ function Get-CavReadiness {
     foreach ($name in $Rule.RequiredLists) {
         if (@($Context.Config.$name).Count -eq 0) { $reasons+="Empty required list: $name" }
     }
+    if ($Rule.PSObject.Properties.Name -contains 'AdditionalReviewFlags') {
+        foreach ($name in $Rule.AdditionalReviewFlags) { if (-not $Context.Config.Reviews.$name) { $reasons+="Review flag not set: $name" } }
+    }
+    if ($Rule.PSObject.Properties.Name -contains 'EnableFlags') {
+        foreach ($name in $Rule.EnableFlags) { if (-not $Context.Config.$name) { $reasons+="Optional hunting disabled: $name" } }
+    }
+    if ($Rule.PSObject.Properties.Name -contains 'EntityKind' -and $Rule.EntityKind -ceq 'OAuthApplication') {
+        $active=@($Context.Config.ContainmentPolicies | Where-Object { (ConvertTo-CavUtcDate $_.MonitorUntil 'MonitorUntil') -gt [DateTimeOffset]::UtcNow })
+        if ($active.Count -eq 0) { $reasons+='No active containment monitoring policy.' }
+        if ($Rule.QueryId -ceq 'app-directory-after-containment') {
+            foreach ($policy in $Context.Config.ContainmentPolicies) {
+                if (@($Context.Config.AppIdentityMappings | Where-Object { $_.ApplicationId -ieq $policy.ApplicationId }).Count -ne 1) { $reasons+="Containment application has no explicit directory mapping: $($policy.ApplicationId)" }
+                if ($Context.Config.WatchedAppIds -notcontains $policy.ApplicationId) { $reasons+="Containment directory application is not watched: $($policy.ApplicationId)" }
+            }
+        }
+    }
     return $reasons
 }
 
@@ -161,6 +237,12 @@ function Get-CavDefinition {
     $mappings=@{ accounts=@(@{ aadUserIdColumn='AccountObjectId' }) }
     $details=if ($Rule.HostMapping) { @{ SourceAlertId='SourceAlertId'; Tool='FileName'; SourceAlertTitle='SourceAlertTitle' } } else { @{ OAuthAppId='OAuthAppId'; ResourceId='ObjectId'; Operation='ActionType' } }
     if ($Rule.HostMapping) { $mappings['hosts']=@(@{ deviceIdColumn='DeviceId'; nameColumn='DeviceName' }) }
+    if ($Rule.PSObject.Properties.Name -contains 'EntityKind' -and $Rule.EntityKind -ceq 'OAuthApplication') {
+        $mappings=@{ oAuthApplications=@(@{ oAuthAppIdColumn='OAuthAppId' }) }
+        $details=@{ OAuthAppId='OAuthAppId'; ContainedAt='ContainedAt'; MonitorUntil='MonitorUntil' }
+        if ($Rule.QueryId -ceq 'app-directory-after-containment') { $details['TargetObjectId']='TargetObjectId'; $details['Operation']='ActionType' }
+        else { $details['ServicePrincipalId']='ServicePrincipalId'; $details['ResourceId']='ResourceId' }
+    }
     return [ordered]@{
         id=$Rule.Id
         displayName=$Rule.Title
@@ -303,7 +385,9 @@ function Get-CavPlan {
 function Invoke-CavAssessment {
     param($Context, [Security.SecureString]$AccessToken, [switch]$IncludeRuleInventory)
     $tables=@('CloudAppEvents','OAuthAppInfo','AlertInfo','AlertEvidence','DeviceProcessEvents','IdentityLogonEvents')
-    if ($Context.Config.EnableApplicationIdentityHunting) { $tables+=@('EntraIdSpnSignInEvents','GraphAPIAuditEvents') }
+    if ($Context.Config.EnableApplicationIdentityHunting -or $Context.Config.EnableContainmentHunting) { $tables+=@('EntraIdSpnSignInEvents','GraphAPIAuditEvents') }
+    if ($Context.Config.EnableAppBehaviorHunting) { $tables+=@('BehaviorInfo','BehaviorEntities') }
+    if ($Context.Config.EnableAzureHunting) { $tables+='CloudAuditEvents' }
     $health=@(foreach ($table in $tables) {
         try {
             $query="$table | where Timestamp > ago(30d) | summarize RowsInLookback=countif(Timestamp > ago($($Context.Config.LookbackDays)d)), LastSeen=max(Timestamp)"
@@ -352,6 +436,11 @@ function Get-CavExportBlockers {
     if ($Entry.PSObject.Properties.Name -contains 'EnableFlag' -and -not $Context.Config.($Entry.EnableFlag)) {
         "Optional hunting disabled: $($Entry.EnableFlag)"
     }
+    if ($Entry.PSObject.Properties.Name -contains 'AdditionalEnableFlags') {
+        foreach ($name in $Entry.AdditionalEnableFlags) {
+            if (-not $Context.Config.$name) { "Optional hunting disabled: $name" }
+        }
+    }
     if ($Entry.PSObject.Properties.Name -contains 'RequiredLists') {
         foreach ($name in $Entry.RequiredLists) {
             if (@($Context.Config.$name).Count -eq 0) { "Empty required list: $name" }
@@ -360,6 +449,14 @@ function Get-CavExportBlockers {
     if ($Entry.PSObject.Properties.Name -contains 'AnyConfiguredLists') {
         $configured=@($Entry.AnyConfiguredLists | Where-Object { @($Context.Config.$_).Count -gt 0 })
         if ($configured.Count -eq 0) { 'Configure at least one of: '+($Entry.AnyConfiguredLists -join ', ') }
+    }
+    if ($Entry.Id -ceq 'app-directory-after-containment') {
+        foreach ($policy in $Context.Config.ContainmentPolicies) {
+            if (@($Context.Config.AppIdentityMappings | Where-Object { $_.ApplicationId -ieq $policy.ApplicationId }).Count -ne 1) {
+                "Containment application has no explicit directory mapping: $($policy.ApplicationId)"
+            }
+            if ($Context.Config.WatchedAppIds -notcontains $policy.ApplicationId) { "Containment directory application is not watched: $($policy.ApplicationId)" }
+        }
     }
 }
 
@@ -427,7 +524,12 @@ body{font:15px system-ui,sans-serif;background:#f4f6fa;color:#182238;max-width:1
         $count=@($Views | Where-Object { $_.Status -eq $status }).Count
         $null=$html.Append('<div class="card"><strong>').Append($count).Append('</strong>').Append($status).Append('</div>')
     }
-    $null=$html.Append('</div>')
+    $null=$html.Append('</div><section><h2>Native coverage review</h2><p>Documented overlap, not a live policy inventory or proof of tenant coverage. Alert and behavior availability must be assessed separately.</p>')
+    foreach ($item in $Manifest.NativeCoverageReview) {
+        $text=$item.Product+': '+$item.Signal+' | '+$item.Review
+        $null=$html.Append('<p>').Append([Net.WebUtility]::HtmlEncode($text)).Append('</p>')
+    }
+    $null=$html.Append('</section>')
     foreach ($view in $Views) {
         $null=$html.Append('<section><h2>').Append([Net.WebUtility]::HtmlEncode($view.Title)).Append('</h2><p><code>')
         $null=$html.Append([Net.WebUtility]::HtmlEncode($view.QueryId)).Append('</code> | ').Append($view.Status).Append(' | Returned rows: ').Append($view.RowCount).Append('</p>')
@@ -519,6 +621,7 @@ function Export-CavResults {
     $manifest=[ordered]@{
         SchemaVersion=2; Kind='DashboardResultsManifest'; RunId=$runId; TenantId=$Context.Config.TenantId
         EvidenceAsOf=$Context.Evidence.ResearchAsOf
+        NativeCoverageReview=@($Context.Evidence.NativeCoverageReview)
         StartedAt=$started; CompletedAt=[DateTimeOffset]::UtcNow.ToString('o'); Mode='ReadOnlyResultsExport'
         Status=if (@($views | Where-Object { $_.Status -eq 'QueryFailed' }).Count -gt 0) { 'CompletedWithQueryFailures' } elseif (@($views | Where-Object { $_.Status -eq 'NotConfigured' }).Count -gt 0) { 'CompletedWithUnconfiguredViews' } else { 'Completed' }
         Context=@{
@@ -526,12 +629,15 @@ function Export-CavResults {
             TeamsContextLookbackDays=($Context.Config.LookbackDays+1); SequenceWindowMinutes=$Context.Config.SequenceWindowMinutes
             ConfiguredEntryCounts=@{}; Reviews=$Context.Config.Reviews
             EnableApplicationIdentityHunting=$Context.Config.EnableApplicationIdentityHunting; EnableGitHubHunting=$Context.Config.EnableGitHubHunting
+            EnableAppBehaviorHunting=$Context.Config.EnableAppBehaviorHunting; EnableDirectoryAuditHunting=$Context.Config.EnableDirectoryAuditHunting
+            EnableContainmentHunting=$Context.Config.EnableContainmentHunting; EnableAzureHunting=$Context.Config.EnableAzureHunting
         }
         Completeness='Not guaranteed: API row/time/resource limits, sequential relative query windows and ingestion delays apply. No paging, retries or audit completeness guarantee.'
         CsvPolicy='All fields quoted; formula-like cells prefixed with apostrophe. JSON preserves unmodified returned values. Nested cells are compact JSON.'
         HtmlPreviewRowsPerView=200; Views=@(); Files=@()
     }
-    foreach ($name in @('NativeTeamsAlertTitles','RemoteToolFileNames','ApprovedSequenceDeviceIds','ProtectedAccountObjectIds','ProtectedResourceIds','WatchedAppIds','ApprovedAppIds','MonitoredActionTypes','RemediationRecords','GitHubApplicationNames','NativeGitHubAlertTitles')) { $manifest.Context.ConfiguredEntryCounts[$name]=@($Context.Config.$name).Count }
+    foreach ($name in @('NativeTeamsAlertTitles','RemoteToolFileNames','ApprovedSequenceDeviceIds','ProtectedAccountObjectIds','ProtectedResourceIds','WatchedAppIds','ApprovedAppIds','MonitoredActionTypes','RemediationRecords','GitHubApplicationNames','NativeGitHubAlertTitles',
+        'AppIdentityMappings','DirectoryAuditActionTypes','DirectoryAuditSuccessValues','ContainmentPolicies','ProtectedAzureResourceIds','AzureOperationNames')) { $manifest.Context.ConfiguredEntryCounts[$name]=@($Context.Config.$name).Count }
     $manifest.Views=@($views | Select-Object QueryId,Title,Status,StartedAt,CompletedAt,RowCount,Blockers,Error,Completeness,LimitIndicators,Coverage)
     $htmlPath=Join-Path $directory "$runId-dashboard.html"; $manifestPath=Join-Path $directory "$runId-manifest.json"
     $manifest.Files=@($files)+@($htmlPath,$manifestPath)

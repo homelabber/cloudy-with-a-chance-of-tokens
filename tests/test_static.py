@@ -18,6 +18,8 @@ def render(text, detection=False, config=None):
     config = CONFIG if config is None else config
     replacements = {key: json.dumps(value) for key, value in config.items() if isinstance(value, list)}
     replacements.update(LOOKBACK="1h" if detection else "7d", CONTEXT_LOOKBACK="2d" if detection else "8d", SEQUENCE_WINDOW="120m")
+    if '__DIRECTORY_QUERY__' in text:
+        replacements['DIRECTORY_QUERY'] = render(QUERIES['app-directory-changes'], detection, config)
     return TOKEN.sub(lambda match: replacements[match[1]], text)
 
 
@@ -94,7 +96,12 @@ class PackageContracts(unittest.TestCase):
             self.assertIn(rule["ReviewFlag"], CONFIG["Reviews"])
             self.assertTrue(rule["RequiredLists"])
             self.assertGreater(len(rule["NativeOverlap"]), 50)
-            self.assertTrue({"Timestamp", "ReportId", "AccountObjectId"} <= set(rule["RequiredColumns"]))
+            identity = 'OAuthAppId' if rule.get('EntityKind') == 'OAuthApplication' else 'AccountObjectId'
+            self.assertTrue({"Timestamp", "ReportId", identity} <= set(rule["RequiredColumns"]))
+            for flag in rule.get('EnableFlags', []):
+                self.assertIs(CONFIG[flag], False)
+            for flag in rule.get('AdditionalReviewFlags', []):
+                self.assertIs(CONFIG['Reviews'][flag], False)
 
     def test_event_identifiers_retained(self):
         for rule in CATALOG["Rules"]:
@@ -133,13 +140,16 @@ class PackageContracts(unittest.TestCase):
     def test_no_unsafe_default_detail_exports(self):
         for query in QUERIES.values():
             self.assertNotIn("ProcessCommandLine", query)
-            self.assertNotIn("RawEventData", query)
             self.assertNotIn("Subject", query)
+            if 'RawEventData' in query:
+                # Directory decoding is allowed; raw credential/property payloads are never exported.
+                self.assertNotRegex(query, r'\|\s*project[^\n]*\bRawEventData\b')
+                self.assertNotIn('modifiedProperties', query)
 
     def test_source_dates_are_in_window_and_match_urls(self):
         start = date.fromisoformat(EVIDENCE["PublicationWindow"]["From"])
         end = date.fromisoformat(EVIDENCE["PublicationWindow"]["Through"])
-        self.assertEqual(7, len(EVIDENCE["Reports"]))
+        self.assertEqual(10, len(EVIDENCE["Reports"]))
         for source in EVIDENCE["Reports"]:
             published = date.fromisoformat(source["Published"])
             self.assertLessEqual(start, published)
@@ -231,8 +241,8 @@ class PackageContracts(unittest.TestCase):
         self.assertFalse(CONFIG['EnableApplicationIdentityHunting'])
         self.assertFalse(CONFIG['EnableGitHubHunting'])
         optional = [q for q in CATALOG['Queries'] if 'EnableFlag' in q]
-        self.assertEqual(5, len(optional))
-        self.assertEqual(2, len(CATALOG['Rules']))
+        self.assertEqual(14, len(optional))
+        self.assertEqual(4, len(CATALOG['Rules']))
         for query in CATALOG['Queries']:
             for key in ('TelemetryKind', 'VisibilityBoundary', 'NativeOverlap', 'RelatedProject'):
                 self.assertTrue(query[key])
@@ -245,6 +255,41 @@ class PackageContracts(unittest.TestCase):
         self.assertIn("SchemaVersion=2; Kind='DashboardResultsManifest'", MODULE)
         self.assertIn('Coverage=(Get-CavCoverage $Context $entry)', MODULE)
         self.assertIn('Required telemetry:', MODULE)
+
+    def test_containment_rules_are_bounded_and_keep_source_events(self):
+        auth = QUERIES['app-auth-after-containment']
+        self.assertIn('ErrorCode == 0 and IsManagedIdentity == false', auth)
+        for name in ('app-auth-after-containment', 'app-graph-after-containment', 'app-directory-after-containment'):
+            query = render(QUERIES[name], True)
+            self.assertIn('Timestamp > ContainedAt and Timestamp <= MonitorUntil', query)
+            self.assertNotIn('ApprovedApps', query)
+            self.assertNotIn('ingestion_time()', query)
+        changes = render(QUERIES['app-directory-after-containment'], True)
+        self.assertIn('let DirectoryEvents = () {', changes)
+        self.assertIn('DirectoryEvents()', changes)
+        self.assertIn('DirectoryOutcome in~ (ReviewedSuccessValues)', changes)
+        self.assertIn('InitiatingServicePrincipalId', changes)
+        self.assertIn('InitiatingUserObjectId', changes)
+        self.assertIn('TargetObjectId=tolower(tostring(Target.id))', changes)
+        self.assertIn("oAuthApplications=@(@{ oAuthAppIdColumn='OAuthAppId' })", MODULE)
+        self.assertIn('No active containment monitoring policy.', MODULE)
+        self.assertIn("($end-$start).TotalDays -gt 30", MODULE)
+
+    def test_application_evidence_uses_explicit_identity_planes(self):
+        for name in ('app-alert-context', 'app-behavior-context'):
+            query = QUERIES[name]
+            self.assertIn('tolower(OAuthApplicationId)', query)
+            self.assertIn('MappedObjectId=ServicePrincipalId', query)
+            self.assertNotRegex(query, r'tolower\(ApplicationId\)')
+        self.assertIn('BehaviorId', QUERIES['app-behavior-context'])
+        self.assertNotIn('AlertInfo', QUERIES['app-behavior-context'])
+        self.assertIn('ResourceId in~ (ProtectedResources)', QUERIES['azure-protected-operations'])
+        self.assertIn('OperationName in~ (ReviewedOperations)', QUERIES['azure-protected-operations'])
+        self.assertIn('join kind=leftouter Inventory', QUERIES['vendor-app-context'])
+        reports = {r['Id']: r for r in EVIDENCE['Reports']}
+        self.assertEqual('InternalSimulation', reports['ms-2026-11-29-perception']['EvidenceType'])
+        self.assertTrue(EVIDENCE['NativeCoverageReview'])
+        self.assertIn('Native coverage review', MODULE)
 
     def test_github_uses_native_alerts_not_entra_app_ids(self):
         query = QUERIES['github-operations']

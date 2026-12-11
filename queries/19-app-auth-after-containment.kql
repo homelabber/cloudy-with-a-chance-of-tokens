@@ -1,0 +1,13 @@
+// Explicit, bounded monitoring policy; success is authentication, not data access or ARTEX attribution.
+let Policies = print Records=dynamic(__ContainmentPolicies__)
+| mv-expand Records
+| project OAuthAppId=tolower(tostring(Records.ApplicationId)), ContainedAt=todatetime(Records.ContainedAt), MonitorUntil=todatetime(Records.MonitorUntil);
+EntraIdSpnSignInEvents
+| where Timestamp > ago(__LOOKBACK__)
+| where ErrorCode == 0 and IsManagedIdentity == false and isnotempty(ReportId)
+| extend OAuthAppId=tolower(ApplicationId)
+| join kind=inner Policies on OAuthAppId
+| where Timestamp > ContainedAt and Timestamp <= MonitorUntil
+| project Timestamp, ReportId, OAuthAppId, ServicePrincipalId, Application, ContainedAt, MonitorUntil, ResourceId, ResourceTenantId, IPAddress, ErrorCode
+| distinct *
+| order by Timestamp desc

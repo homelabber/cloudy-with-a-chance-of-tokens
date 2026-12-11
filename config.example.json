@@ -22,10 +22,22 @@
   "Reviews": {
     "NativeCoverageReviewed": false,
     "TeamsAlertMappingsVerified": false,
-    "ProtectedAccessMappingsVerified": false
+    "ProtectedAccessMappingsVerified": false,
+    "ContainmentMonitoringReviewed": false,
+    "DirectoryAuditMappingsVerified": false
   },
   "EnableApplicationIdentityHunting": false,
   "EnableGitHubHunting": false,
   "GitHubApplicationNames": [],
-  "NativeGitHubAlertTitles": []
+  "NativeGitHubAlertTitles": [],
+  "EnableAppBehaviorHunting": false,
+  "EnableDirectoryAuditHunting": false,
+  "EnableContainmentHunting": false,
+  "EnableAzureHunting": false,
+  "AppIdentityMappings": [],
+  "DirectoryAuditActionTypes": [],
+  "DirectoryAuditSuccessValues": [],
+  "ContainmentPolicies": [],
+  "ProtectedAzureResourceIds": [],
+  "AzureOperationNames": []
 }

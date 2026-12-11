@@ -24,15 +24,20 @@ try {
         function Clone-Test($Value) { ConvertFrom-CavJson (ConvertTo-Json -InputObject $Value -Depth 40) }
         $context=Read-CavContext (Join-Path $script:PackageRoot 'config.example.json')
         $legacy=Clone-Test $context.Config
-        foreach ($name in @('EnableApplicationIdentityHunting','EnableGitHubHunting','GitHubApplicationNames','NativeGitHubAlertTitles')) { $legacy.PSObject.Properties.Remove($name) }
+        foreach ($name in @('EnableApplicationIdentityHunting','EnableGitHubHunting','GitHubApplicationNames','NativeGitHubAlertTitles',
+            'EnableAppBehaviorHunting','EnableDirectoryAuditHunting','EnableContainmentHunting','EnableAzureHunting',
+            'AppIdentityMappings','DirectoryAuditActionTypes','DirectoryAuditSuccessValues','ContainmentPolicies','ProtectedAzureResourceIds','AzureOperationNames')) { $legacy.PSObject.Properties.Remove($name) }
+        $legacy.Reviews.PSObject.Properties.Remove('ContainmentMonitoringReviewed')
+        $legacy.Reviews.PSObject.Properties.Remove('DirectoryAuditMappingsVerified')
         $legacyPath=Write-CavFile (Join-Path $OutputPath 'legacy-config.json') ($legacy | ConvertTo-Json -Depth 15)
         $legacyContext=Read-CavContext $legacyPath
         Assert-Test (-not $legacyContext.Config.EnableApplicationIdentityHunting -and -not $legacyContext.Config.EnableGitHubHunting) 'Legacy config defaults optional hunting off'
         Assert-Test ($legacyContext.Config.GitHubApplicationNames.Count -eq 0) 'Legacy config gets empty GitHub lists'
+        Assert-Test (-not $legacyContext.Config.EnableContainmentHunting -and -not $legacyContext.Config.Reviews.ContainmentMonitoringReviewed) 'Legacy config cannot silently enable containment rules'
         $badOptional=Clone-Test $context.Config; $badOptional.EnableGitHubHunting='true'
         $badOptionalPath=Write-CavFile (Join-Path $OutputPath 'bad-optional.json') ($badOptional | ConvertTo-Json -Depth 15)
         Assert-Throws { Read-CavContext $badOptionalPath } 'JSON boolean'
-        Assert-Test (@($context.Catalog.Queries).Count -eq 14) 'Fourteen hunting queries'
+        Assert-Test (@($context.Catalog.Queries).Count -eq 23) 'Twenty-three hunting queries'
         $plan=Get-CavPlan $context ''
         Assert-Test ($plan.NetworkRequests -eq 0) 'Offline plan'
         foreach ($rule in $plan.Rules) {
@@ -101,7 +106,7 @@ try {
                     return [pscustomobject]@{ schema=@(); results=@([pscustomobject]@{ RowsInLookback=1; LastSeen=[DateTimeOffset]::UtcNow.ToString('o') }) }
                 }
                 return [pscustomobject]@{
-                    schema=@('Timestamp','ReportId','DeviceId','DeviceName','AccountObjectId' | ForEach-Object { [pscustomobject]@{ name=$_; type='String' } })
+                    schema=@('Timestamp','ReportId','DeviceId','DeviceName','AccountObjectId','OAuthAppId','ServicePrincipalId','ContainedAt','MonitorUntil','ResourceId','TargetObjectId','ActionType' | ForEach-Object { [pscustomobject]@{ name=$_; type='String' } })
                     results=@()
                 }
             }
@@ -131,7 +136,7 @@ try {
         $null=Invoke-CavCommand -Mode Deploy -RuleId cav-teams-endpoint-v1 -ConfigPath $configPath -WhatIf
         Assert-Test ($script:Requests -eq $beforeRequests) 'WhatIf makes no Graph requests'
         $exports=@(Invoke-CavCommand -Mode Export -ConfigPath $configPath -OutputDirectory $OutputPath -Confirm:$false)
-        Assert-Test ($exports.Count -eq 15) 'Fourteen configured views and one plan exported'
+        Assert-Test ($exports.Count -eq 24) 'Twenty-three configured views and one plan exported'
         foreach ($path in $exports) { Assert-Test ((Get-CavZoneId $path) -in 3,4) 'Export metadata verified' }
         $script:FailHealth=$true
         $assessment=Invoke-CavCommand -Mode Assess -ConfigPath $configPath -AccessToken $token -IncludeRuleInventory
@@ -150,7 +155,7 @@ try {
         $script:ExportFixture=$true
         $bundle=Invoke-CavCommand -Mode ExportResults -ConfigPath $configPath -AccessToken $token -OutputDirectory $OutputPath -Confirm:$false
         Assert-Test ($bundle.Status -eq 'CompletedWithQueryFailures') 'Failed result views do not stop the bundle'
-        Assert-Test (@($bundle.Files).Count -eq 44) 'Fourteen CSV/JSON/KQL sets, HTML and manifest'
+        Assert-Test (@($bundle.Files).Count -eq 71) 'Twenty-three CSV/JSON/KQL sets, HTML and manifest'
         Assert-Test ($script:Requests-$beforeRequests -eq 8) 'Unconfigured remediation view skipped before requests'
         Assert-Test ($script:Writes -eq 0) 'Results export never mutates tenant rules'
         foreach ($path in $bundle.Files) { Assert-Test ((Get-CavZoneId $path) -in 3,4) 'Result output metadata verified' }
@@ -158,7 +163,7 @@ try {
         Assert-Test ($manifest.TenantId -eq $tenant -and $manifest.Context.LookbackDays -eq 7) 'Manifest records tenant and query window'
         Assert-Test (@($manifest.Views | Where-Object { $_.Status -eq 'ResultsReturned' }).Count -eq 1) 'Data view distinguished'
         Assert-Test (@($manifest.Views | Where-Object { $_.Status -eq 'QueryFailed' }).Count -eq 1) 'Failed view distinguished'
-        Assert-Test (@($manifest.Views | Where-Object { $_.Status -eq 'NotConfigured' }).Count -eq 6) 'Missing configuration and disabled optional views distinguished'
+        Assert-Test (@($manifest.Views | Where-Object { $_.Status -eq 'NotConfigured' }).Count -eq 15) 'Missing configuration and disabled optional views distinguished'
         Assert-Test (@($manifest.Views | Where-Object { $_.Status -eq 'NoResults' }).Count -eq 6) 'Empty results distinguished'
         $html=Get-Content -LiteralPath $bundle.DashboardPath -Raw
         Assert-Test ($html -notmatch '<script>' -and $html.Contains('&lt;script&gt;')) 'HTML encodes hostile result values'
@@ -183,9 +188,10 @@ try {
         $beforeRequests=$script:Requests
         Assert-Throws { Invoke-CavCommand -Mode Hunt -QueryId app-graph-timeline -ConfigPath $configPath -AccessToken $token } 'Optional hunting disabled'
         Assert-Test ($script:Requests -eq $beforeRequests) 'Disabled Hunt performs no request'
-        Assert-Test (@($assessment.QueryChecks | Where-Object { $_.Status -eq 'NotConfigured' }).Count -eq 5) 'Assessment skips disabled optional views'
+        Assert-Test (@($assessment.QueryChecks | Where-Object { $_.Status -eq 'NotConfigured' }).Count -eq 14) 'Assessment skips disabled optional views'
         Assert-Test (@($assessment.TableHealth | Where-Object { $_.Table -eq 'GraphAPIAuditEvents' }).Count -eq 0) 'Default assessment does not probe optional Graph table'
-        Assert-Test ($manifest.SchemaVersion -eq 2 -and $manifest.EvidenceAsOf -eq '2026-11-17') 'Manifest identifies expanded coverage schema and evidence date'
+        Assert-Test ($manifest.SchemaVersion -eq 2 -and $manifest.EvidenceAsOf -eq '2026-12-10') 'Manifest identifies expanded coverage schema and evidence date'
+        Assert-Test ($manifest.NativeCoverageReview.Count -eq 4 -and $html.Contains('Native coverage review')) 'Export includes non-live native coverage checklist'
         $githubCoverage=@($manifest.Views | Where-Object { $_.QueryId -eq 'github-alert-context' })[0].Coverage
         Assert-Test ($githubCoverage.Evidence[0].EvidenceType -eq 'LabDemonstration') 'Lab evidence remains labeled in report'
         Assert-Test ($html.Contains('Required telemetry:') -and $html.Contains('LabDemonstration')) 'HTML renders telemetry and evidence distinctions'
@@ -239,6 +245,79 @@ try {
         Assert-Throws { Invoke-CavCommand @params } 'tenant may have changed'
         Assert-Test ($script:Store.Count -eq 1) 'Ambiguous write is not automatically undone or retried'
         Assert-Test (@(Get-ChildItem -LiteralPath $OutputPath -Filter '*-before.json').Count -gt 0) 'Recovery records persist after failure'
+        $script:Store.Clear()
+        $full=Clone-Test $enabled
+        $full.EnableAppBehaviorHunting=$true; $full.EnableDirectoryAuditHunting=$true
+        $full.EnableContainmentHunting=$true; $full.EnableAzureHunting=$true
+        $full.AppIdentityMappings=@([pscustomobject]@{
+            ApplicationId=$app; ServicePrincipalId='44444444-4444-4444-8444-444444444444'
+            ApplicationObjectId='55555555-5555-4555-8555-555555555555'
+            Vendor='Fixture vendor'; BusinessOwner='Fixture owner'; Criticality='High'
+        })
+        $full.DirectoryAuditActionTypes=@('ReviewedDirectoryChange')
+        $full.DirectoryAuditSuccessValues=@('success')
+        $full.ProtectedAzureResourceIds=@('/subscriptions/fixture/resourceGroups/fixture')
+        $full.AzureOperationNames=@('ReviewedOperation')
+        $full.ContainmentPolicies=@([pscustomobject]@{
+            ApplicationId=$app; ContainedAt=[DateTime]::UtcNow.AddHours(-2).ToString('o')
+            MonitorUntil=[DateTime]::UtcNow.AddDays(1).ToString('o')
+        })
+        $fullPath=Write-CavFile (Join-Path $OutputPath 'full-fixture.json') ($full | ConvertTo-Json -Depth 15)
+        $fullContext=Read-CavContext $fullPath
+        $newRule=Get-CavRule $fullContext 'cav-app-auth-after-containment-v1'
+        Assert-Test (@(Get-CavReadiness $fullContext $newRule).Count -gt 0) 'Containment review required despite active policy'
+        $full.Reviews.ContainmentMonitoringReviewed=$true
+        $full.Reviews.DirectoryAuditMappingsVerified=$true
+        $fullReviewedPath=Write-CavFile (Join-Path $OutputPath 'full-reviewed.json') ($full | ConvertTo-Json -Depth 15)
+        $fullContext=Read-CavContext $fullReviewedPath
+        foreach ($id in @('cav-app-auth-after-containment-v1','cav-app-change-after-containment-v1')) {
+            $rule=Get-CavRule $fullContext $id
+            Assert-Test (@(Get-CavReadiness $fullContext $rule).Count -eq 0) 'Reviewed mapped containment rule ready offline'
+            $definition=Get-CavDefinition $fullContext $rule
+            Assert-Test ($definition.detectionAction.alertTemplate.entityMappings.oAuthApplications[0].oAuthAppIdColumn -eq 'OAuthAppId') 'OAuth app is mapped as app evidence'
+            Assert-Test (-not $definition.detectionAction.alertTemplate.entityMappings.ContainsKey('accounts')) 'No fabricated user mapping for service principals'
+            $deployed=Invoke-CavCommand -Mode Deploy -RuleId $id -ConfigPath $fullReviewedPath -AccessToken $token -OutputDirectory $OutputPath -OverlapReviewed -Confirm:$false
+            Assert-Test ($script:Store[$id].status -eq 'disabled') 'Containment candidate created disabled'
+            $null=Invoke-CavCommand -Mode Rollback -ConfigPath $fullReviewedPath -AccessToken $token -ReceiptPath $deployed.ReceiptPath -OutputDirectory $OutputPath -Confirm:$false
+            Assert-Test (-not $script:Store.ContainsKey($id)) 'Containment candidate rollback verified'
+        }
+        $expired=Clone-Test $fullContext
+        $expired.Config.ContainmentPolicies[0].MonitorUntil=[DateTime]::UtcNow.AddMinutes(-1).ToString('o')
+        Assert-Test ((@(Get-CavReadiness $expired $newRule) -join ' ') -match 'No active containment') 'Expired policy blocks deployment'
+        $badMapping=Clone-Test $full; $badMapping.AppIdentityMappings[0].ServicePrincipalId=$app
+        $badMappingPath=Write-CavFile (Join-Path $OutputPath 'bad-mapping.json') ($badMapping | ConvertTo-Json -Depth 15)
+        Assert-Throws { Read-CavContext $badMappingPath } 'client ID used as an object ID'
+        $collision=Clone-Test $full
+        $secondMapping=Clone-Test $collision.AppIdentityMappings[0]; $secondMapping.ApplicationId=$account
+        $collision.AppIdentityMappings+=@($secondMapping)
+        $collisionPath=Write-CavFile (Join-Path $OutputPath 'colliding-object-ids.json') ($collision | ConvertTo-Json -Depth 15)
+        Assert-Throws { Read-CavContext $collisionPath } 'Ambiguous directory object mapping'
+        $duplicate=Clone-Test $full; $duplicate.ContainmentPolicies+=Clone-Test $duplicate.ContainmentPolicies[0]
+        $duplicatePath=Write-CavFile (Join-Path $OutputPath 'duplicate-policy.json') ($duplicate | ConvertTo-Json -Depth 15)
+        Assert-Throws { Read-CavContext $duplicatePath } 'Duplicate containment'
+        $unbounded=Clone-Test $full; $unbounded.ContainmentPolicies[0].MonitorUntil=[DateTime]::UtcNow.AddDays(31).ToString('o')
+        $unboundedPath=Write-CavFile (Join-Path $OutputPath 'unbounded-policy.json') ($unbounded | ConvertTo-Json -Depth 15)
+        Assert-Throws { Read-CavContext $unboundedPath } 'within 30 days'
+        $historical=Clone-Test $full
+        $historical.ContainmentPolicies[0].ContainedAt=[DateTime]::UtcNow.AddDays(-31).ToString('o')
+        $historical.ContainmentPolicies[0].MonitorUntil=[DateTime]::Parse($historical.ContainmentPolicies[0].ContainedAt).ToUniversalTime().AddDays(30).ToString('o')
+        $historicalPath=Write-CavFile (Join-Path $OutputPath 'historical-policy.json') ($historical | ConvertTo-Json -Depth 15)
+        $historicalContext=Read-CavContext $historicalPath
+        Assert-Test ($historicalContext.Config.ContainmentPolicies.Count -eq 1) 'Exactly thirty days and expired historical policy accepted'
+        $badSuccess=Clone-Test $full; $badSuccess.DirectoryAuditSuccessValues=@("success`nother")
+        $badSuccessPath=Write-CavFile (Join-Path $OutputPath 'bad-success-value.json') ($badSuccess | ConvertTo-Json -Depth 15)
+        Assert-Throws { Read-CavContext $badSuccessPath } 'Invalid entry in DirectoryAuditSuccessValues'
+        $unmapped=Clone-Test $fullContext; $unmapped.Config.AppIdentityMappings=@()
+        $directoryRule=Get-CavRule $fullContext 'cav-app-change-after-containment-v1'
+        Assert-Test ((@(Get-CavReadiness $unmapped $directoryRule) -join ' ') -match 'no explicit directory mapping') 'Unmapped containment target blocks deployment'
+        $unwatched=Clone-Test $fullContext; $unwatched.Config.WatchedAppIds=@($account)
+        Assert-Test ((@(Get-CavReadiness $unwatched $directoryRule) -join ' ') -match 'not watched') 'Different watched app cannot satisfy directory containment readiness'
+        $script:FailGraph=$true
+        $fullAssessment=Invoke-CavCommand -Mode Assess -ConfigPath $fullReviewedPath -AccessToken $token
+        Assert-Test (@($fullAssessment.TableHealth | Where-Object { $_.Table -in @('BehaviorInfo','BehaviorEntities','CloudAuditEvents') }).Count -eq 3) 'Independent behavior and cloud probes included'
+        Assert-Test (@($fullAssessment.QueryChecks | Where-Object { $_.QueryId -eq 'app-graph-after-containment' -and $_.Status -eq 'Failed' }).Count -eq 1) 'Missing Graph remains explicit'
+        Assert-Test (@($fullAssessment.QueryChecks | Where-Object { $_.QueryId -eq 'app-directory-after-containment' -and $_.Status -eq 'Compiled' }).Count -eq 1) 'Directory review independent of Graph availability'
+        $script:FailGraph=$false
         Write-Host ("PASS: {0} mocked behavioral assertions; no live requests." -f $script:Checks)
     } $output
 } finally {

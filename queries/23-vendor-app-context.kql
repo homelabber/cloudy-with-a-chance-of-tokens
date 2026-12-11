@@ -1,0 +1,14 @@
+// Manual trust context, not a live vendor assurance or permission assessment.
+let WatchedApps = dynamic(__WatchedAppIds__);
+let Context = print Records=dynamic(__AppIdentityMappings__)
+| mv-expand Records
+| project OAuthAppId=tolower(tostring(Records.ApplicationId)), ServicePrincipalId=tostring(Records.ServicePrincipalId), ApplicationObjectId=tostring(Records.ApplicationObjectId), Vendor=tostring(Records.Vendor), BusinessOwner=tostring(Records.BusinessOwner), Criticality=tostring(Records.Criticality);
+let Inventory = OAuthAppInfo
+| where Timestamp > ago(30d)
+| summarize arg_max(Timestamp, *) by OAuthAppId
+| project OAuthAppId=tolower(OAuthAppId), SnapshotTime=Timestamp, AppName, AppStatus, PrivilegeLevel;
+Context
+| where OAuthAppId in~ (WatchedApps)
+| join kind=leftouter Inventory on OAuthAppId
+| extend InventoryState=iff(isnull(SnapshotTime), "No supported snapshot; mapping remains manual", "Supported inventory snapshot")
+| project OAuthAppId, ServicePrincipalId, ApplicationObjectId, Vendor, BusinessOwner, Criticality, SnapshotTime, AppName, AppStatus, PrivilegeLevel, InventoryState

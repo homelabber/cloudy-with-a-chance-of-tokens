@@ -1,0 +1,8 @@
+// Exact resource and operation policy, not an application-identity or secret-exfiltration claim.
+let ProtectedResources = dynamic(__ProtectedAzureResourceIds__);
+let ReviewedOperations = dynamic(__AzureOperationNames__);
+CloudAuditEvents
+| where Timestamp > ago(__LOOKBACK__) and DataSource =~ "Azure"
+| where ResourceId in~ (ProtectedResources) and OperationName in~ (ReviewedOperations)
+| project Timestamp, ReportId, DataSource, ActionType, OperationName, ResourceId, IPAddress, CountryCode
+| order by Timestamp desc

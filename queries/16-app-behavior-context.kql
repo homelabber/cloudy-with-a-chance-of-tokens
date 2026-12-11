@@ -1,0 +1,17 @@
+// Behaviors are not alerts. Disabled behavior-producing policies can leave this feed quiet.
+let WatchedApps = dynamic(__WatchedAppIds__);
+let Mappings = print Records=dynamic(__AppIdentityMappings__)
+| mv-expand Records
+| project OAuthAppId=tolower(tostring(Records.ApplicationId)), ServicePrincipalId=tolower(tostring(Records.ServicePrincipalId));
+let MatchedEntities = BehaviorEntities
+| where Timestamp > ago(__LOOKBACK__)
+| extend OAuthAppId=tolower(OAuthApplicationId), MappedObjectId=tolower(AccountObjectId)
+| join kind=leftouter (Mappings | project MappedObjectId=ServicePrincipalId, MappedAppId=OAuthAppId) on MappedObjectId
+| extend MatchedAppId=iff(OAuthAppId in~ (WatchedApps), OAuthAppId, MappedAppId)
+| where isnotempty(MatchedAppId) and MatchedAppId in~ (WatchedApps)
+| summarize EntityRoles=make_set(EntityRole, 20), EntityTypes=make_set(EntityType, 20), OAuthIds=make_set(OAuthAppId, 20), MappedObjectIds=make_set(MappedObjectId, 20) by BehaviorId, MatchedAppId;
+BehaviorInfo
+| where Timestamp > ago(__LOOKBACK__)
+| join kind=inner MatchedEntities on BehaviorId
+| project Timestamp, BehaviorId, Title, ServiceSource, DetectionSource, MatchedAppId, EntityRoles, EntityTypes, OAuthIds, MappedObjectIds, AttackTechniques, StartTime, EndTime
+| order by Timestamp desc

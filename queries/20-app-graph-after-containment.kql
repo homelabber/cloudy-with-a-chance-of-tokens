@@ -1,0 +1,11 @@
+// A request, including an HTTP success, does not by itself prove exfiltration or app-only authentication.
+let Policies = print Records=dynamic(__ContainmentPolicies__)
+| mv-expand Records
+| project OAuthAppId=tolower(tostring(Records.ApplicationId)), ContainedAt=todatetime(Records.ContainedAt), MonitorUntil=todatetime(Records.MonitorUntil);
+GraphAPIAuditEvents
+| where Timestamp > ago(__LOOKBACK__)
+| extend OAuthAppId=tolower(ApplicationId)
+| join kind=inner Policies on OAuthAppId
+| where Timestamp > ContainedAt and Timestamp <= MonitorUntil
+| project Timestamp, ReportId, OAuthAppId, ServicePrincipalId, AccountObjectId, ContainedAt, MonitorUntil, TargetWorkload, RequestMethod, ResponseStatusCode, IPAddress=IpAddress
+| order by Timestamp desc

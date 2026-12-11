@@ -1,0 +1,15 @@
+// Reuse the mapped source view; retain original directory-event identifiers.
+let DirectoryEvents = () {
+__DIRECTORY_QUERY__
+};
+let Policies = print Records=dynamic(__ContainmentPolicies__)
+| mv-expand Records
+| project OAuthAppId=tolower(tostring(Records.ApplicationId)), ContainedAt=todatetime(Records.ContainedAt), MonitorUntil=todatetime(Records.MonitorUntil);
+let ReviewedSuccessValues = dynamic(__DirectoryAuditSuccessValues__);
+DirectoryEvents()
+| where DirectoryOutcome in~ (ReviewedSuccessValues) and isnotempty(ReportId)
+| join kind=inner Policies on OAuthAppId
+| where Timestamp > ContainedAt and Timestamp <= MonitorUntil
+| project Timestamp, ReportId, OAuthAppId, TargetObjectId, TargetIdentityType, InitiatingUserObjectId, InitiatingServicePrincipalId, ActionType, DirectoryOutcome, ContainedAt, MonitorUntil, IPAddress
+| distinct *
+| order by Timestamp desc
